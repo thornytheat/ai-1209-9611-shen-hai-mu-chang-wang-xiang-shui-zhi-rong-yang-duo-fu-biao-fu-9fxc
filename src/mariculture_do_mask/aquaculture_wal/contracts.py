@@ -74,6 +74,11 @@ class ShardCommitRecord:
     payload_json: str
     fold_digest: str
     created_utc: int
+    shard_revision: int = 1
+    shard_key: str = ""
+    effective: bool = True
+    source: str = "INGEST"
+    supersedes_commit_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -113,3 +118,61 @@ class LedgerStateSnapshot:
     retracted_shards: tuple[ShardCommitRecord, ...] = field(default_factory=tuple)
     latest_checkpoint: CheckpointSnapshot | None = None
     journal_mode: str = "wal"
+
+
+@dataclass(frozen=True)
+class CaliberSnapshot:
+    """Effective-caliber versions: one region caliber plus per-cage revisions."""
+
+    lock_rev: int
+    fence_epoch: int
+    active_version: int
+    rule_digest: str
+    region_revision: int
+    cage_revisions: tuple[tuple[str, int], ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class ShardEventResult:
+    """Atomic result of an effective-shard write/retract state-machine event."""
+
+    operation: str
+    applied: bool
+    deduplicated: bool
+    reconcile_seq: int
+    lock_rev: int
+    region_revision: int
+    scope: str
+    affected_cages: tuple[str, ...]
+    cage_revisions: tuple[tuple[str, int], ...]
+    shard_key: str
+    cage_id: str
+    shard_id: str
+    revision: int
+    head_commit_id: str | None
+    previous_head_commit_id: str | None
+    retracted_count: int
+    superseded_count: int
+    record: ShardCommitRecord | None
+    rule_version: int
+    fence_epoch: int
+
+
+@dataclass(frozen=True)
+class ReconcileRunRecord:
+    """Append-only audit row of a boundary-classified reconciliation event."""
+
+    reconcile_seq: int
+    operation: str
+    scope: str
+    affected_cages: tuple[str, ...]
+    shard_key: str
+    shard_id: str
+    idempotency_key: str
+    region_revision: int
+    cage_revisions: tuple[tuple[str, int], ...]
+    rule_version: int
+    fence_epoch: int
+    applied: bool
+    detail_json: str
+    created_utc: int

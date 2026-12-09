@@ -269,6 +269,20 @@ class OxygenCageFoldService:
             fence_epoch=int(payload["fence_epoch"]),  # type: ignore[arg-type]
         )
 
+    def fold_from_accumulators(
+        self,
+        accumulators: Sequence[CageAccumulatorRecord],
+        rule_version: int,
+        rule_digest: str,
+        fence_epoch: int,
+    ) -> OxygenFoldResult:
+        """Build a fold result directly from cage accumulator records.
+
+        Used by cage-scoped reconciliation to recompute one cage's effective
+        caliber from the matching accumulator slices of all effective shards.
+        """
+        return self._build_result(accumulators, rule_version, rule_digest, fence_epoch)
+
     def _build_result(
         self,
         records: Sequence[CageAccumulatorRecord],

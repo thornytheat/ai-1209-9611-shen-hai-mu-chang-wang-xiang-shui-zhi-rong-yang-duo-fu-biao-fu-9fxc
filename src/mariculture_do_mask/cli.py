@@ -35,6 +35,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("fault-replay", help="Run numerical, masking, timezone, and WAL rollback fault checks")
 
+    catchup_p = sub.add_parser(
+        "catch-up",
+        help="Stream 1000 readings through effective-shard catch-up and check the 2 s / 4 MiB SLA",
+    )
+    catchup_p.add_argument("--items", type=int, default=1000, help="Number of readings to catch up (default: 1000)")
+    catchup_p.add_argument("--batch-size", type=int, default=16, help="Micro-batch size for streaming fold")
+
     serve_p = sub.add_parser("serve", help="Start ThreadingHTTPServer REST diagnostic service")
     serve_p.add_argument("--host", default="0.0.0.0", help="Bind host address")
     serve_p.add_argument("--port", type=int, default=8000, help="Bind port")
@@ -70,6 +77,22 @@ def run_cli(argv: Sequence[str] | None = None) -> int:
         report = probe.run_fault_replay()
         print(json.dumps(asdict(report), indent=2, ensure_ascii=False))
         return 0 if report.passed else 1
+
+    if args.command == "catch-up":
+        from mariculture_do_mask.aquaculture_wal.service import AquacultureWalStore
+        from mariculture_do_mask.effective_shard_reconcile import EffectiveShardReconciler
+
+        wal = AquacultureWalStore(":memory:")
+        try:
+            reconciler = EffectiveShardReconciler(wal)
+            report = reconciler.run_catch_up_benchmark(
+                items=max(1, int(args.items)),
+                micro_batch_size=max(1, int(args.batch_size)),
+            )
+            print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+            return 0 if report.passed else 1
+        finally:
+            wal.close()
 
     if args.command == "serve":
         db_target = args.db_path

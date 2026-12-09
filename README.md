@@ -19,10 +19,13 @@ PYTHONPATH=src pytest -q
 PYTHONPATH=src python3 -m mariculture_do_mask.cli demo
 PYTHONPATH=src python3 -m mariculture_do_mask.cli bench --items 400
 PYTHONPATH=src python3 -m mariculture_do_mask.cli fault-replay
+PYTHONPATH=src python3 -m mariculture_do_mask.cli catch-up --items 1000
 
 # 3. Start local stdlib HTTP API server
 PYTHONPATH=src python3 -m mariculture_do_mask.cli serve --host 0.0.0.0 --port 8000
 ```
+
+> 迟到分片撤销/补录的**有效分片口径**：`POST /api/v1/cages/backfill` 幂等补录同一 `(cage_id, shard_id)`（只留一份有效贡献，重试只生效一次），`POST /api/v1/cages/retract` 原子撤回当前有效头并重建耗氧权重、藻华预警与对账台账；系统按事件判定 `CAGE`（仅该网箱修订失效，其他网箱照常服务）或 `REGION`（跨网箱结果/规则版本变更，全区切换口径）边界。`GET /api/v1/cages/effective?cage_id=...` 查看有效视图，`POST /api/v1/reconcile/run` 触发对账，`catch-up` 校验千条读数 ≤ 2 s、峰值 traced 内存 ≤ 4 MiB。
 
 ## 目录结构
 
@@ -33,7 +36,8 @@ PYTHONPATH=src python3 -m mariculture_do_mask.cli serve --host 0.0.0.0 --port 80
 - `src/mariculture_do_mask/algal_anomaly_gate/`：赤潮藻华突变门控、异常浮标衰减与校准规则陈旧围栏
 - `src/mariculture_do_mask/aquaculture_wal/`：SQLite WAL 网箱校准账本、`BEGIN IMMEDIATE` 乐观锁、幂等去重、迟到分片撤回与版本回滚
 - `src/mariculture_do_mask/salinity_parity_check/`：单条/微批/合批/乱序/跨分片五态等价对拍与线性内存基准探针
-- `src/mariculture_do_mask/coordinator.py`：跨子系统协调编排器
+- `src/mariculture_do_mask/effective_shard_reconcile/`：有效分片口径协调层——撤补生效边界（CAGE/REGION）、分片头版本与幂等补录、单网箱/全区有效折叠与藻华预警重放、并发串行化与千条追平 2 s/4 MiB 探针（`effective_shard/` 为兼容别名包）
+- `src/mariculture_do_mask/coordinator.py`：跨子系统协调编排器（含 `backfill_shard` / `retract_shard` / `reconcile_effective` / `get_effective_state`）
 - `src/mariculture_do_mask/http_api.py`：标准库 `ThreadingHTTPServer` 诊断与业务 API 服务
 - `src/mariculture_do_mask/cli.py`：命令行入口（`demo` / `bench` / `fault-replay` / `serve`）
 

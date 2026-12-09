@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from mariculture_do_mask.aquaculture_wal.contracts import (
     CalibrationVersionError,
@@ -20,11 +20,16 @@ from mariculture_do_mask.coordinator import MariculturePipelineCoordinator
 ROUTE_TABLE = (
     {"method": "GET", "path": "/healthz", "summary": "Liveness and WAL status probe"},
     {"method": "GET", "path": "/routes", "summary": "Registered HTTP API routes"},
-    {"method": "GET", "path": "/api/v1/cages/state", "summary": "Active rule, shards, and model state"},
+    {"method": "GET", "path": "/api/v1/cages/state", "summary": "Active rule, shards, model state, and effective caliber"},
+    {"method": "GET", "path": "/api/v1/cages/effective", "summary": "Effective-shard fold and bloom warnings for one cage or the region"},
+    {"method": "GET", "path": "/api/v1/ledger/history", "summary": "Append-only shard version chains and reconciliation audit runs"},
     {"method": "POST", "path": "/api/v1/cages/ingest", "summary": "Ingest and fold one buoy shard"},
+    {"method": "POST", "path": "/api/v1/cages/backfill", "summary": "Backfill a late shard version with exactly one effective contribution"},
     {"method": "POST", "path": "/api/v1/cages/step", "summary": "Run algal gate and respiration step"},
     {"method": "POST", "path": "/api/v1/calibration/rollback", "summary": "Roll back calibration version"},
-    {"method": "POST", "path": "/api/v1/cages/retract", "summary": "Retract late shard from ledger"},
+    {"method": "POST", "path": "/api/v1/cages/retract", "summary": "Retract late shard from ledger and rebuild effective caliber"},
+    {"method": "POST", "path": "/api/v1/reconcile/run", "summary": "Replay effective shards and determine the effective boundary"},
+    {"method": "POST", "path": "/api/v1/reconcile/catch-up", "summary": "Run the 1000-reading 2 s / 4 MiB catch-up probe"},
 )
 
 
@@ -37,7 +42,9 @@ class ApiRouter:
 
     def dispatch(self, method: str, raw_path: str, body_bytes: bytes = b"") -> tuple[int, dict[str, Any]]:
         """Dispatch an HTTP method/path/body tuple and return (status_code, json_dict)."""
-        path = urlparse(raw_path).path
+        parsed_url = urlparse(raw_path)
+        path = parsed_url.path
+        query = parse_qs(parsed_url.query)
         verb = method.upper()
 
         if verb == "GET" and path == "/healthz":
@@ -49,6 +56,7 @@ class ApiRouter:
                 "journal_mode": state["journal_mode"],
                 "rule_version": state["active_rule"]["version"],
                 "lock_rev": state["lock_rev"],
+                "region_revision": state["effective_caliber"].get("region_revision"),
             }
 
         if verb == "GET" and path == "/routes":
@@ -57,6 +65,24 @@ class ApiRouter:
         if verb == "GET" and path == "/api/v1/cages/state":
             with self._lock:
                 return HTTPStatus.OK, self._coord.get_state()
+
+        if verb == "GET" and path == "/api/v1/cages/effective":
+            cage_id = (query.get("cage_id") or [None])[0]
+            with self._lock:
+                return HTTPStatus.OK, self._coord.get_effective_state(cage_id=cage_id)
+
+        if verb == "GET" and path == "/api/v1/ledger/history":
+            cage_id = (query.get("cage_id") or [None])[0]
+            shard_id = (query.get("shard_id") or [None])[0]
+            limit_raw = (query.get("limit") or ["100"])[0]
+            try:
+                limit = int(limit_raw)
+            except (TypeError, ValueError):
+                limit = 100
+            with self._lock:
+                return HTTPStatus.OK, self._coord.ledger_history(
+                    cage_id=cage_id, shard_id=shard_id, limit=limit
+                )
 
         if verb != "POST":
             return HTTPStatus.NOT_FOUND, {"error": "route not found", "method": verb, "path": path}
@@ -72,6 +98,18 @@ class ApiRouter:
             with self._lock:
                 if path == "/api/v1/cages/ingest":
                     result = self._coord.ingest_shard(
+                        idempotency_key=str(payload["idempotency_key"]),
+                        cage_id=str(payload["cage_id"]),
+                        shard_id=str(payload["shard_id"]),
+                        raw_readings=payload.get("readings", []),
+                        window_end_utc=payload["window_end_utc"],
+                        expected_lock_rev=payload.get("expected_lock_rev"),
+                        micro_batch_size=int(payload.get("micro_batch_size", 4)),
+                    )
+                    return HTTPStatus.OK, result
+
+                if path == "/api/v1/cages/backfill":
+                    result = self._coord.backfill_shard(
                         idempotency_key=str(payload["idempotency_key"]),
                         cage_id=str(payload["cage_id"]),
                         shard_id=str(payload["shard_id"]),
@@ -100,8 +138,22 @@ class ApiRouter:
                     result = self._coord.retract_shard(
                         shard_id=str(payload["shard_id"]),
                         expected_lock_rev=payload.get("expected_lock_rev"),
+                        cage_id=payload.get("cage_id"),
                     )
                     return HTTPStatus.OK, result
+
+                if path == "/api/v1/reconcile/run":
+                    result = self._coord.reconcile_effective(
+                        cage_id=payload.get("cage_id"),
+                    )
+                    return HTTPStatus.OK, result
+
+                if path == "/api/v1/reconcile/catch-up":
+                    report = self._coord.reconciler.run_catch_up_benchmark(
+                        items=int(payload.get("items", 1000)),
+                        micro_batch_size=int(payload.get("micro_batch_size", 16)),
+                    )
+                    return HTTPStatus.OK, report.to_dict()
         except OptimisticLockConflictError as exc:
             return HTTPStatus.CONFLICT, {"error": str(exc), "code": "optimistic_lock_conflict"}
         except CalibrationVersionError as exc:
