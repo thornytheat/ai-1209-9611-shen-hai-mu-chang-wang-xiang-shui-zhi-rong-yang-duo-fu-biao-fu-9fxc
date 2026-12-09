@@ -1,0 +1,14 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mariculture-do-mask"
+version = "0.1.0"
+description = "Offshore mariculture cage dissolved-oxygen multi-buoy fusion and zero-weight masking engine"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+mariculture-do-mask = "mariculture_do_mask.cli:main"

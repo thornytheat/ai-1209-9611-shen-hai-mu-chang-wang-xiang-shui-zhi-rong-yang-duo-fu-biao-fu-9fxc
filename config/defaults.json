@@ -1,0 +1,24 @@
+{
+  "service_name": "mariculture-do-mask",
+  "tidal_window_seconds": 3600,
+  "default_micro_batch_size": 4,
+  "max_buoy_slots_per_cage": 16,
+  "missing_sentinels": [-999.0, -9999.0],
+  "calibration": {
+    "version": 1,
+    "do_floor_mg_l": 0.0,
+    "do_ceiling_mg_l": 24.0,
+    "salinity_ref_psu": 33.5,
+    "current_ref_mps": 0.45,
+    "variance_eps": 1e-12,
+    "learning_rate": 0.08,
+    "tidal_decay": 0.96,
+    "max_grad_norm": 2.5,
+    "bloom_gate_threshold": 0.65,
+    "bloom_attenuation": 0.35
+  },
+  "server": {
+    "host": "0.0.0.0",
+    "port": 8000
+  }
+}
